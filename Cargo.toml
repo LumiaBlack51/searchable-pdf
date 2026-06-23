@@ -1,0 +1,34 @@
+[package]
+name = "searchable-pdf"
+version = "0.1.2"
+edition = "2024"
+description = "Convert scanned PDFs into searchable PDFs with OCRmyPDF"
+license = "MIT"
+authors = ["Searchable PDF Contributors"]
+
+[dependencies]
+adw = { package = "libadwaita", version = "0.9.1", features = ["v1_4", "gtk_v4_6"] }
+dirs = "6.0.0"
+gio = "0.22.6"
+glib = "0.22.6"
+gtk = { package = "gtk4", version = "0.11.3", features = ["gnome_44"] }
+serde = { version = "1.0.228", features = ["derive"] }
+thiserror = "2.0.17"
+toml = "0.9.8"
+
+[package.metadata.deb]
+maintainer = "Searchable PDF Contributors"
+copyright = "2026, Searchable PDF Contributors"
+license-file = ["LICENSE", "0"]
+extended-description = """\
+Searchable PDF is a lightweight GTK4/libadwaita desktop application that converts \
+scanned or image-only PDFs into searchable PDFs by calling OCRmyPDF and Tesseract."""
+depends = "$auto, ocrmypdf, tesseract-ocr-eng, tesseract-ocr-chi-sim, tesseract-ocr-chi-tra, tesseract-ocr-jpn"
+section = "utils"
+priority = "optional"
+assets = [
+  ["target/release/searchable-pdf", "usr/bin/", "755"],
+  ["data/io.github.searchablepdf.SearchablePDF.desktop", "usr/share/applications/", "644"],
+  ["data/icons/hicolor/scalable/apps/io.github.searchablepdf.SearchablePDF.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["README.md", "usr/share/doc/searchable-pdf/README.md", "644"],
+]

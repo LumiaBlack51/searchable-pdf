@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Searchable PDF
+Comment=Convert scanned PDFs into searchable PDFs
+Exec=searchable-pdf
+Icon=io.github.searchablepdf.SearchablePDF
+Terminal=false
+Categories=Office;Utility;GTK;
+StartupNotify=true
