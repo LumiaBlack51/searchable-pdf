@@ -149,11 +149,15 @@ impl HomePage {
         let keep_original_switch = add_switch_row(
             &advanced_group,
             "保持原始外观",
+            Some(
+                "开启时跳过 PDF 优化，关闭时使用无损优化。旋转、纠偏和强制 OCR 仍按所选设置执行。",
+            ),
             config.advanced.keep_original_appearance,
         );
         let selection_friendly_switch = add_switch_row(
             &advanced_group,
             "优化文字选择",
+            None,
             config.advanced.selection_friendly_text,
         );
         let existing_text_dropdown =
@@ -169,9 +173,11 @@ impl HomePage {
         let rotate_switch = add_switch_row(
             &advanced_group,
             "自动旋转页面",
+            None,
             config.advanced.rotate_pages,
         );
-        let deskew_switch = add_switch_row(&advanced_group, "纠偏 deskew", config.advanced.deskew);
+        let deskew_switch =
+            add_switch_row(&advanced_group, "纠偏 deskew", None, config.advanced.deskew);
         advanced.set_child(Some(&advanced_group));
 
         let start_button = gtk::Button::builder()
@@ -227,6 +233,11 @@ impl HomePage {
             }
         }
         drop(selected);
+        self.refresh_selected_files();
+    }
+
+    pub fn set_remaining_files(&self, files: Vec<PathBuf>) {
+        *self.selected_files.borrow_mut() = files;
         self.refresh_selected_files();
     }
 
@@ -339,12 +350,20 @@ impl HomePage {
     }
 }
 
-fn add_switch_row(group: &adw::PreferencesGroup, title: &str, active: bool) -> gtk::Switch {
+fn add_switch_row(
+    group: &adw::PreferencesGroup,
+    title: &str,
+    subtitle: Option<&str>,
+    active: bool,
+) -> gtk::Switch {
     let switch = gtk::Switch::builder()
         .active(active)
         .valign(gtk::Align::Center)
         .build();
     let row = adw::ActionRow::builder().title(title).build();
+    if let Some(text) = subtitle {
+        row.set_subtitle(text);
+    }
     row.add_suffix(&switch);
     row.set_activatable_widget(Some(&switch));
     group.add(&row);

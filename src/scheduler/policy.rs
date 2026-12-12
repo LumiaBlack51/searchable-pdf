@@ -43,7 +43,12 @@ pub fn resolve_policy(
     power_state: PowerState,
     load: SystemLoad,
     available_parallelism: usize,
+    auto_power_policy: bool,
 ) -> OcrPolicy {
+    let mode = match mode {
+        RunMode::Auto if !auto_power_policy => RunMode::Balanced,
+        other => other,
+    };
     let cpus = available_parallelism.max(1);
     let mut policy = match mode {
         RunMode::Auto => match power_state {
@@ -104,4 +109,35 @@ pub fn resolve_policy(
     }
 
     policy
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabling_auto_power_uses_balanced_including_load_adjustment() {
+        for power in [PowerState::Battery, PowerState::AC, PowerState::Unknown] {
+            for load in [SystemLoad::Low, SystemLoad::High] {
+                assert_eq!(
+                    resolve_policy(RunMode::Auto, power, load, 8, false),
+                    resolve_policy(RunMode::Balanced, power, load, 8, true)
+                );
+            }
+        }
+        let jobs = |auto| {
+            resolve_policy(RunMode::Auto, PowerState::Battery, SystemLoad::Low, 8, auto).jobs
+        };
+        assert_eq!(jobs(true), 1);
+        assert_eq!(jobs(false), 2);
+    }
+
+    #[test]
+    fn auto_power_setting_leaves_manual_modes_and_warnings_alone() {
+        for mode in [RunMode::PowerSaver, RunMode::Balanced, RunMode::Fast] {
+            let policy = |auto| resolve_policy(mode, PowerState::Battery, SystemLoad::Low, 8, auto);
+            assert_eq!(policy(false), policy(true));
+            assert_eq!(policy(false).should_warn_user, mode == RunMode::Fast);
+        }
+    }
 }

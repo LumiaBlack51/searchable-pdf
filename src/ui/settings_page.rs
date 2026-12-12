@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use adw::prelude::*;
 
 use crate::{
-    config::AppConfig, ocr::dependency_check::DependencyReport, scheduler::policy::RunMode,
+    config::{AppConfig, SharedConfig},
+    ocr::dependency_check::DependencyReport,
+    scheduler::policy::RunMode,
 };
 
 #[derive(Clone)]
@@ -75,7 +77,7 @@ impl SettingsPage {
             .build();
         let auto_row = adw::ActionRow::builder()
             .title("根据电源状态自动选择策略")
-            .subtitle("默认开启")
+            .subtitle("仅影响“自动”模式。关闭后，“自动”模式使用均衡策略。")
             .build();
         auto_row.add_suffix(&auto_policy_switch);
         auto_row.set_activatable_widget(Some(&auto_policy_switch));
@@ -123,34 +125,28 @@ impl SettingsPage {
         self.output_label.set_label(&dir.display().to_string());
     }
 
-    pub fn language(&self) -> String {
-        LANGUAGES
-            .get(self.language_dropdown.selected() as usize)
-            .map(|(_, code)| *code)
-            .unwrap_or("eng+chi_sim")
-            .to_string()
-    }
-
-    pub fn run_mode(&self) -> RunMode {
-        RunMode::ALL
-            .get(self.run_mode_dropdown.selected() as usize)
-            .copied()
-            .unwrap_or(RunMode::Auto)
-    }
-
-    pub fn auto_policy(&self) -> bool {
-        self.auto_policy_switch.is_active()
-    }
-
-    pub fn connect_changed(&self, callback: impl Fn() + Clone + 'static) {
-        let cb = callback.clone();
+    pub fn bind_config(&self, config: &SharedConfig) {
+        // Only update the changed field. A preset dropdown may not represent
+        // the custom language chosen on the conversion page.
+        let languages = config.clone();
         self.language_dropdown
-            .connect_selected_notify(move |_| cb());
-        let cb = callback.clone();
+            .connect_selected_notify(move |dropdown| {
+                if let Some((_, code)) = LANGUAGES.get(dropdown.selected() as usize) {
+                    languages.update(|cfg| cfg.default_language = (*code).to_string());
+                }
+            });
+        let modes = config.clone();
         self.run_mode_dropdown
-            .connect_selected_notify(move |_| cb());
+            .connect_selected_notify(move |dropdown| {
+                if let Some(mode) = RunMode::ALL.get(dropdown.selected() as usize) {
+                    modes.update(|cfg| cfg.default_run_mode = *mode);
+                }
+            });
+        let config = config.clone();
         self.auto_policy_switch
-            .connect_active_notify(move |_| callback());
+            .connect_active_notify(move |switch| {
+                config.update(|cfg| cfg.auto_power_policy = switch.is_active());
+            });
     }
 
     pub fn update_dependency_report(&self, deps: &DependencyReport) {

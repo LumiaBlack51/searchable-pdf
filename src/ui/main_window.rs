@@ -101,7 +101,11 @@ impl MainWindow {
         let queue = QueuePage::new();
         let settings = SettingsPage::new(&initial_config, &deps.borrow());
 
-        stack.add_titled(&home.root, Some("home"), "新建转换");
+        let home_scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&home.root)
+            .build();
+        stack.add_titled(&home_scroll, Some("home"), "新建转换");
         stack.add_titled(&queue.root, Some("queue"), "任务队列");
         stack.add_titled(&settings.root, Some("settings"), "设置");
         stack.set_visible_child_name("home");
@@ -128,6 +132,15 @@ impl MainWindow {
             &next_id,
             &toast_overlay,
         );
+
+        // A closed window no longer offers cancellation. Stop its queued and
+        // running jobs, keeping the event loop alive for cleanup below.
+        window.connect_close_request(move |_| {
+            for controller in controllers.borrow().values() {
+                controller.cancel();
+            }
+            glib::Propagation::Proceed
+        });
 
         Self { window }
     }
@@ -225,18 +238,7 @@ fn connect_settings(
     deps: &Rc<RefCell<DependencyReport>>,
     toast_overlay: &adw::ToastOverlay,
 ) {
-    let settings_for_config = settings.clone();
-    let config = config.clone();
-    settings.connect_changed(move || {
-        let language = settings_for_config.language();
-        let run_mode = settings_for_config.run_mode();
-        let auto_policy = settings_for_config.auto_policy();
-        config.update(|cfg| {
-            cfg.default_language = language;
-            cfg.default_run_mode = run_mode;
-            cfg.auto_power_policy = auto_policy;
-        });
-    });
+    settings.bind_config(config);
 
     let settings = settings.clone();
     let deps = Rc::clone(deps);
@@ -299,7 +301,13 @@ fn connect_start(
         power_state.set(current_power);
         home.set_power_state(current_power);
         let load = detect_system_load();
-        let policy = resolve_policy(mode, current_power, load, available_parallelism());
+        let policy = resolve_policy(
+            mode,
+            current_power,
+            load,
+            available_parallelism(),
+            config.get().auto_power_policy,
+        );
         if policy.should_warn_user
             && let Some(message) = &policy.warning_message
         {
@@ -308,9 +316,18 @@ fn connect_start(
 
         let report = DependencyReport::check();
         *deps.borrow_mut() = report.clone();
-        let output_dir = home.output_dir();
+        // The open buttons and workers must keep referring to the same
+        // directory even if a symlink is retargeted while a job is waiting.
+        let output_dir = match home.output_dir().canonicalize() {
+            Ok(path) => path,
+            Err(err) => {
+                show_error_toast(&toast_overlay, &err.into());
+                return;
+            }
+        };
         stack.set_visible_child_name("queue");
 
+        let mut retry = Vec::new();
         for input in files {
             let id = next_id.get();
             next_id.set(id + 1);
@@ -322,7 +339,7 @@ fn connect_start(
             };
             let job = OcrJob {
                 id,
-                input,
+                input: input.clone(),
                 output,
                 language: language.clone(),
                 options,
@@ -335,9 +352,17 @@ fn connect_start(
                 }
             });
 
-            let (controller, rx) = start_job(job.clone(), report.clone());
+            let (controller, rx) = match start_job(job, report.clone()) {
+                Ok(handles) => handles,
+                Err(err) => {
+                    retry.push(input);
+                    queue.set_status(id, JobStatus::Failed);
+                    queue.append_log(id, &err.user_message());
+                    show_error_toast(&toast_overlay, &err);
+                    continue;
+                }
+            };
             controllers.borrow_mut().insert(id, controller);
-            queue.set_status(id, JobStatus::Processing);
             attach_job_events(
                 id,
                 rx,
@@ -346,6 +371,7 @@ fn connect_start(
                 toast_overlay.clone(),
             );
         }
+        home.set_remaining_files(retry);
     });
 }
 
@@ -356,9 +382,17 @@ fn attach_job_events(
     controllers: Rc<RefCell<HashMap<u64, JobController>>>,
     toast_overlay: adw::ToastOverlay,
 ) {
+    let hold = gio::Application::default().map(|app| app.hold());
     glib::timeout_add_local(Duration::from_millis(250), move || {
-        let mut done = false;
-        while let Ok(event) = rx.try_recv() {
+        let _hold = &hold;
+        loop {
+            let event = match rx.try_recv() {
+                Ok(event) => event,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    JobEvent::Failed(AppError::Io("转换进程意外结束".into()))
+                }
+            };
             match event {
                 JobEvent::Started { command_line } => {
                     queue.append_log(id, &format!("$ {command_line}"));
@@ -372,28 +406,25 @@ fn attach_job_events(
                 JobEvent::Finished => {
                     queue.set_status(id, JobStatus::Completed);
                     toast_overlay.add_toast(adw::Toast::new("转换完成"));
-                    done = true;
+                    break;
                 }
                 JobEvent::Cancelled => {
                     queue.set_status(id, JobStatus::Cancelled);
                     queue.append_log(id, "Cancelled by user.");
-                    done = true;
+                    break;
                 }
                 JobEvent::Failed(err) => {
                     queue.set_status(id, JobStatus::Failed);
+                    queue.append_log(id, &err.user_message());
                     queue.append_log(id, &format!("{err:?}"));
                     show_error_toast(&toast_overlay, &err);
-                    done = true;
+                    break;
                 }
             }
         }
 
-        if done {
-            controllers.borrow_mut().remove(&id);
-            glib::ControlFlow::Break
-        } else {
-            glib::ControlFlow::Continue
-        }
+        controllers.borrow_mut().remove(&id);
+        glib::ControlFlow::Break
     });
 }
 

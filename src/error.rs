@@ -16,6 +16,10 @@ pub enum AppError {
     OutputPermissionDenied,
     #[error("Output file already exists")]
     OutputAlreadyExists,
+    #[error("Another task has reserved this output")]
+    OutputInUse,
+    #[error("OCR did not produce a valid PDF")]
+    InvalidOutput,
     #[error("Encrypted or password-protected PDF")]
     EncryptedPdf,
     #[error("PDF already has a text layer")]
@@ -39,6 +43,10 @@ impl AppError {
             Self::InputFileMissing => "输入 PDF 文件不存在。".to_string(),
             Self::OutputPermissionDenied => "输出目录无法写入，请选择其他位置。".to_string(),
             Self::OutputAlreadyExists => "输出文件已存在，请更换输出位置或文件名。".to_string(),
+            Self::OutputInUse => {
+                "已有任务使用同名输出，请更改输入文件名或选择其他输出目录。".to_string()
+            }
+            Self::InvalidOutput => "转换结果不是有效的 PDF，未生成输出文件。".to_string(),
             Self::EncryptedPdf => "这个 PDF 可能受密码保护，请先解锁。".to_string(),
             Self::ExistingTextLayer => {
                 "PDF 已经包含文本层。建议使用“跳过已有文本”或“重做 OCR 文字层”。".to_string()
@@ -76,29 +84,14 @@ impl From<std::io::Error> for AppError {
 }
 
 pub fn validate_input_output(input: &Path, output: &Path) -> Result<(), AppError> {
-    if !input.exists() {
+    if !input.is_file() {
         return Err(AppError::InputFileMissing);
     }
-
-    if output.exists() {
-        return Err(AppError::OutputAlreadyExists);
-    }
-
-    let Some(parent) = output.parent() else {
-        return Err(AppError::OutputPermissionDenied);
-    };
-
-    if !parent.is_dir() {
-        return Err(AppError::OutputPermissionDenied);
-    }
-
-    let probe = parent.join(".searchable-pdf-write-test");
-    match std::fs::write(&probe, b"test") {
-        Ok(()) => {
-            let _ = std::fs::remove_file(probe);
-            Ok(())
-        }
-        Err(_) => Err(AppError::OutputPermissionDenied),
+    // Include dangling symlinks. The final no-clobber publish is authoritative.
+    match output.symlink_metadata() {
+        Ok(_) => Err(AppError::OutputAlreadyExists),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err.into()),
     }
 }
 
@@ -111,8 +104,6 @@ pub fn classify_ocr_failure(log: &str) -> AppError {
         || lower.contains("already has text")
     {
         AppError::ExistingTextLayer
-    } else if lower.contains("cancel") {
-        AppError::Cancelled
     } else {
         AppError::OcrFailed(log.to_string())
     }

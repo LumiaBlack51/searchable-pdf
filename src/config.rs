@@ -120,10 +120,10 @@ pub fn config_path() -> Option<PathBuf> {
 }
 
 pub fn output_path_for(input: &Path, output_dir: &Path) -> PathBuf {
-    let stem = input
+    let mut name = input
         .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("output");
-    output_dir.join(format!("{stem}_searchable.pdf"))
+        .unwrap_or("output".as_ref())
+        .to_os_string();
+    name.push("_searchable.pdf");
+    output_dir.join(name)
 }
