@@ -9,14 +9,15 @@ It is intentionally narrow: choose PDF files, choose OCR language and output loc
 - GTK4 + libadwaita interface for GNOME-style Linux desktops.
 - Drag and drop one or more PDF files.
 - Default output directory is `~/Downloads`.
-- Output filename format: `original_name_searchable.pdf`.
+- Output filename format: `original_name_searchable.pdf`. Existing files are never overwritten. If another queued or running task has the same destination, the conflicting input stays selected so you can retry in a different output directory.
+- A single queue processes one PDF at a time across windows and batches. The jobs setting controls parallel page processing within that PDF.
 - OCR languages include `eng`, `chi_sim`, `eng+chi_sim`, `chi_tra`, `chi_tra+eng`, `jpn+eng`, plus custom language codes on the conversion page.
 - Run modes: Auto, PowerSaver, Balanced, Fast.
-- Auto mode detects `/sys/class/power_supply` and adjusts OCR jobs for AC or battery power.
+- Auto mode detects `/sys/class/power_supply` and adjusts OCR jobs for AC or battery power. Turning off automatic power selection makes Auto use the Balanced policy, including its load adjustment.
 - Basic `/proc/loadavg` load detection reduces jobs when the machine is busy.
 - Selection-friendly hOCR text layer is enabled by default for compatible languages to improve text selection behavior in common PDF viewers.
 - PDFs that already contain text are handled with `--skip-text` by default, with advanced options for `--redo-ocr` and `--force-ocr`.
-- Cancellable OCR tasks with log viewing.
+- Cancel waiting or running tasks and view their logs. Closing a window cancels its remaining tasks. If OCR already finished, the actual result is reported.
 - Dependency checks for `ocrmypdf`, `tesseract`, and common Tesseract language packs.
 - Settings saved to `~/.config/searchable-pdf/config.toml`.
 
@@ -68,8 +69,10 @@ cargo run
 The app calls OCRmyPDF like this:
 
 ```bash
-ocrmypdf -l eng+chi_sim --output-type pdf --jobs 2 input.pdf output_searchable.pdf
+ocrmypdf -l eng+chi_sim --output-type pdf --jobs 2 --optimize 0 --skip-text input.pdf staged.pdf
 ```
+
+The app stages each PDF in a private directory beside the destination. After OCRmyPDF succeeds, the app checks the output and publishes it only if the destination is still free. Failure and cancellation discard the staged file.
 
 Depending on the selected run mode, Searchable PDF may wrap the command with `nice` and `ionice` to reduce CPU and I/O priority.
 
@@ -77,7 +80,8 @@ Depending on the selected run mode, Searchable PDF may wrap the command with `ni
 
 ```bash
 cargo fmt --check
-cargo clippy -- -D warnings
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 ```
 
 ## Packaging
@@ -92,7 +96,7 @@ Tesseract has to evaluate more language data and recognition possibilities. `eng
 
 ### Why keep the original appearance by default?
 
-The main purpose is to add an invisible searchable text layer while preserving the scanned document. The MVP avoids image cleanup options unless the user explicitly enables rotation, deskew, or forced OCR.
+The main purpose is to add an invisible searchable text layer while preserving the scanned document. Keeping the original appearance disables PDF optimization (`--optimize 0`). Turning it off enables lossless optimization (`--optimize 1`). Explicit rotation, deskew and forced OCR settings still apply and may change the page appearance.
 
 ### Why not use GPU, NPU, or OpenVINO?
 

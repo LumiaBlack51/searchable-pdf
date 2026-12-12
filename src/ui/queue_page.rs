@@ -64,6 +64,7 @@ impl QueuePage {
             .unwrap_or("PDF 文件");
         let title = gtk::Label::builder()
             .label(name)
+            .tooltip_text(job.input.to_string_lossy())
             .xalign(0.0)
             .hexpand(true)
             .ellipsize(gtk::pango::EllipsizeMode::Middle)
